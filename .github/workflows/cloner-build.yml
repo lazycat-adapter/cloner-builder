@@ -1,0 +1,145 @@
+name: Cloner Source Image Builder
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_id:
+        description: Unique Cloner build identifier
+        required: true
+        type: string
+      build_dir:
+        description: Build specification directory
+        required: true
+        type: string
+      package_id:
+        description: LazyCat package ID
+        required: true
+        type: string
+      source_url:
+        description: Upstream GitHub repository URL
+        required: true
+        type: string
+      source_commit:
+        description: Pinned upstream commit SHA
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Checkout pinned upstream source
+        env:
+          SOURCE_URL: ${{ inputs.source_url }}
+          SOURCE_COMMIT: ${{ inputs.source_commit }}
+        run: |
+          mkdir -p upstream
+          git -C upstream init
+          git -C upstream remote add origin "$SOURCE_URL"
+          git -C upstream fetch --depth 1 origin "$SOURCE_COMMIT"
+          git -C upstream checkout --detach FETCH_HEAD
+
+      - name: Build OCI image and donor image.pack
+        env:
+          BUILD_ID: ${{ inputs.build_id }}
+          BUILD_DIR: ${{ inputs.build_dir }}
+          PACKAGE_ID: ${{ inputs.package_id }}
+          SOURCE_URL: ${{ inputs.source_url }}
+          SOURCE_COMMIT: ${{ inputs.source_commit }}
+        run: |
+          set -eu
+          npm install --global @lazycatcloud/lzc-cli@2.0.9
+          dockerfile="upstream/Dockerfile"
+          if [ -f "${BUILD_DIR}/Dockerfile" ]; then
+            cp "${BUILD_DIR}/Dockerfile" upstream/.cloner.Dockerfile
+            dockerfile="upstream/.cloner.Dockerfile"
+          fi
+          tag="cloner-source:${SOURCE_COMMIT:0:24}"
+          docker buildx build --platform linux/amd64 --load \
+            --label "org.opencontainers.image.revision=${SOURCE_COMMIT}" \
+            --label "org.opencontainers.image.source=${SOURCE_URL}" \
+            -t "$tag" -f "$dockerfile" upstream
+          mkdir -p out donor/image runtime-src
+          cp "$dockerfile" runtime-src/Dockerfile
+          cat > runtime-src/build.sh <<'SH'
+          #!/bin/sh
+          set -eu
+          dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+          docker buildx build --platform linux/amd64 --load -t "$1" -f "$dir/Dockerfile" "$dir"
+          SH
+          chmod +x runtime-src/build.sh
+          tar -czf out/runtime-source.tar.gz -C runtime-src Dockerfile build.sh
+          printf 'FROM %s\n' "$tag" > donor/image/Dockerfile
+          printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==' | base64 -d > donor/icon.png
+          cat > donor/package.yml <<YAML
+          package: ${PACKAGE_ID}
+          version: 0.0.1
+          name: builder
+          description: Cloner source image carrier
+          YAML
+          cat > donor/lzc-manifest.yml <<YAML
+          application:
+            subdomain: clonerbuild
+            routes:
+              - /=http://web.${PACKAGE_ID}.lzcapp:80
+          services:
+            web:
+              image: embed:web
+          YAML
+          cat > donor/lzc-build.yml <<YAML
+          manifest: ./lzc-manifest.yml
+          icon: ./icon.png
+          images:
+            web:
+              builder: local
+              context: ./image
+              dockerfile: ./image/Dockerfile
+          YAML
+          (cd donor && lzc-cli project build . --output ../out/image.pack)
+          image_id=$(sed -n 's/^[[:space:]]*image_id:[[:space:]]*//p' out/image.pack >/dev/null 2>&1 || true; node -e '
+            const fs = require("fs"), cp = require("child_process");
+            const lock = cp.execFileSync("tar", ["-xOf", "out/image.pack", "images.lock"], {encoding:"utf8"});
+            const m = lock.match(/image_id:\s*(sha256:[a-f0-9]{64})/);
+            if (!m) process.exit(1);
+            process.stdout.write(m[1]);
+          ')
+          archive_sha=$(sha256sum out/image.pack | awk '{print $1}')
+          context_sha=$(sha256sum out/runtime-source.tar.gz | awk '{print $1}')
+          node -e '
+            const fs = require("fs");
+            const spec = JSON.parse(fs.readFileSync(process.env.BUILD_DIR + "/build-spec.json", "utf8"));
+            fs.writeFileSync("out/runtime.json", JSON.stringify({
+              source_url: process.env.SOURCE_URL,
+              commit: process.env.SOURCE_COMMIT,
+              image_id: process.argv[1],
+              archive_sha256: process.argv[2],
+              context_sha256: process.argv[3],
+              port: spec.port || 8080,
+              data_path: spec.data_path || "",
+              parameters: spec.parameters || {},
+              optional_defaults: {}
+            }, null, 2));
+          ' "$image_id" "$archive_sha" "$context_sha"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cloner-source-${{ inputs.build_id }}
+          path: |
+            out/image.pack
+            out/runtime.json
+            out/runtime-source.tar.gz
+          if-no-files-found: error

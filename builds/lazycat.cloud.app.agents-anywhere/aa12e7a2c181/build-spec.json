@@ -1,0 +1,8 @@
+{
+  "data_path": "/data",
+  "package_id": "lazycat.cloud.app.agents-anywhere",
+  "parameters": {},
+  "port": 8000,
+  "source_commit": "aa12e7a2c181df29c0cf0a88959dccbefef45a92",
+  "source_url": "https://github.com/anywhere-labs/Agents-Anywhere"
+}
