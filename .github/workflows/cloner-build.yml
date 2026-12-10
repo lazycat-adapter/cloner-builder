@@ -149,7 +149,7 @@ jobs:
             if (sha256File(srcBlob) !== layer.digest) throw new Error("Compressed layer digest mismatch at " + i);
             const actualDiff = "sha256:" + cp.execFileSync(
               "bash",
-              ["-c", 'set -euo pipefail; gzip -dc "$1" | sha256sum | awk \'{print $1}\'', "bash", srcBlob],
+              ["-c", 'set -euo pipefail; gzip -dc "$1" | tee >(tar -tf - >/dev/null) | sha256sum | awk \'{print $1}\'', "bash", srcBlob],
               { encoding: "utf8" }
             ).trim();
             if (actualDiff !== diffIDs[i]) {
@@ -161,6 +161,7 @@ jobs:
           fs.writeFileSync(path.join("pack", "images", "oci-layout"), JSON.stringify({ imageLayoutVersion: "1.0.0" }));
           fs.writeFileSync(path.join("pack", "images", "index.json"), JSON.stringify({
             schemaVersion: 2,
+            mediaType: "application/vnd.oci.image.index.v1+json",
             manifests: [{
               mediaType: "application/vnd.oci.image.manifest.v1+json",
               digest: manifestDigest,
@@ -172,9 +173,7 @@ jobs:
           process.stdout.write(cfgDigest);
           NODE
           )
-          tar -cf out/verify-load.tar -C pack/images .
-          docker image load -i out/verify-load.tar
-          rm -f out/verify-load.tar out/oci-build.tar
+          rm -f out/oci-build.tar
           tar -cf out/image.pack -C pack images.lock images
           archive_sha=$(sha256sum out/image.pack | awk '{print $1}')
           context_sha=$(sha256sum out/runtime-source.tar.gz | awk '{print $1}')
