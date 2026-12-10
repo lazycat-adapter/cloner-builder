@@ -109,6 +109,7 @@ jobs:
               context: ./image
               dockerfile: ./image/Dockerfile
           YAML
+          docker buildx use default
           (cd donor && lzc-cli project build . --output ../out/image.pack)
           image_id=$(sed -n 's/^[[:space:]]*image_id:[[:space:]]*//p' out/image.pack >/dev/null 2>&1 || true; node -e '
             const fs = require("fs"), cp = require("child_process");
