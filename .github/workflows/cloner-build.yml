@@ -62,18 +62,12 @@ jobs:
           SOURCE_COMMIT: ${{ inputs.source_commit }}
         run: |
           set -eu
-          npm install --global @lazycatcloud/lzc-cli@2.0.9
           dockerfile="upstream/Dockerfile"
           if [ -f "${BUILD_DIR}/Dockerfile" ]; then
             cp "${BUILD_DIR}/Dockerfile" upstream/.cloner.Dockerfile
             dockerfile="upstream/.cloner.Dockerfile"
           fi
-          tag="cloner-source:${SOURCE_COMMIT:0:24}"
-          docker buildx build --platform linux/amd64 --load \
-            --label "org.opencontainers.image.revision=${SOURCE_COMMIT}" \
-            --label "org.opencontainers.image.source=${SOURCE_URL}" \
-            -t "$tag" -f "$dockerfile" upstream
-          mkdir -p out donor/image runtime-src
+          mkdir -p out oci pack/images/blobs/sha256 runtime-src
           cp "$dockerfile" runtime-src/Dockerfile
           cat > runtime-src/build.sh <<'SH'
           #!/bin/sh
@@ -83,41 +77,105 @@ jobs:
           SH
           chmod +x runtime-src/build.sh
           tar -czf out/runtime-source.tar.gz -C runtime-src Dockerfile build.sh
-          printf 'FROM %s\n' "$tag" > donor/image/Dockerfile
-          printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==' | base64 -d > donor/icon.png
-          cat > donor/package.yml <<YAML
-          package: ${PACKAGE_ID}
-          version: 0.0.1
-          name: builder
-          description: Cloner source image carrier
-          YAML
-          cat > donor/lzc-manifest.yml <<YAML
-          application:
-            subdomain: clonerbuild
-            routes:
-              - /=http://web.${PACKAGE_ID}.lzcapp:80
-          services:
-            web:
-              image: embed:web
-          YAML
-          cat > donor/lzc-build.yml <<YAML
-          manifest: ./lzc-manifest.yml
-          icon: ./icon.png
-          images:
-            web:
-              builder: local
-              context: ./image
-              dockerfile: ./image/Dockerfile
-          YAML
-          docker buildx use default
-          (cd donor && lzc-cli project build . --output ../out/image.pack)
-          image_id=$(sed -n 's/^[[:space:]]*image_id:[[:space:]]*//p' out/image.pack >/dev/null 2>&1 || true; node -e '
-            const fs = require("fs"), cp = require("child_process");
-            const lock = cp.execFileSync("tar", ["-xOf", "out/image.pack", "images.lock"], {encoding:"utf8"});
-            const m = lock.match(/image_id:\s*(sha256:[a-f0-9]{64})/);
-            if (!m) process.exit(1);
-            process.stdout.write(m[1]);
-          ')
+          docker buildx build --platform linux/amd64 --provenance=false --sbom=false \
+            --label "org.opencontainers.image.revision=${SOURCE_COMMIT}" \
+            --label "org.opencontainers.image.source=${SOURCE_URL}" \
+            --output "type=oci,compression=gzip,dest=out/oci-build.tar" \
+            -f "$dockerfile" upstream
+          tar -xf out/oci-build.tar -C oci
+          image_id=$(node <<'NODE'
+          const fs = require("fs");
+          const path = require("path");
+          const crypto = require("crypto");
+          const cp = require("child_process");
+
+          function sha256File(filePath) {
+            return "sha256:" + cp.execFileSync("sha256sum", [filePath], { encoding: "utf8" }).trim().split(/\s+/)[0];
+          }
+
+          function readJSON(filePath) {
+            return JSON.parse(fs.readFileSync(filePath, "utf8"));
+          }
+
+          const ociDir = "oci";
+          const blobsIn = path.join(ociDir, "blobs", "sha256");
+          const blobsOut = path.join("pack", "images", "blobs", "sha256");
+          const idx = readJSON(path.join(ociDir, "index.json"));
+          let mDesc = idx.manifests && idx.manifests[0];
+          if (!mDesc) throw new Error("OCI index.json missing manifests");
+          let manifestPath = path.join(blobsIn, mDesc.digest.replace(/^sha256:/, ""));
+          let manifest = readJSON(manifestPath);
+          if (Array.isArray(manifest.manifests)) {
+            mDesc = manifest.manifests.find((m) => m.platform && m.platform.os === "linux" && m.platform.architecture === "amd64");
+            if (!mDesc) throw new Error("OCI index missing linux/amd64 manifest");
+            manifestPath = path.join(blobsIn, mDesc.digest.replace(/^sha256:/, ""));
+            manifest = readJSON(manifestPath);
+          }
+          const manifestBytes = fs.readFileSync(manifestPath);
+          const manifestDigest = "sha256:" + crypto.createHash("sha256").update(manifestBytes).digest("hex");
+          if (manifestDigest !== mDesc.digest) throw new Error("Manifest digest mismatch");
+
+          const cfgDigest = manifest.config && manifest.config.digest;
+          if (!cfgDigest || !cfgDigest.startsWith("sha256:")) throw new Error("Missing config digest");
+          const cfgPath = path.join(blobsIn, cfgDigest.slice(7));
+          const cfgBytes = fs.readFileSync(cfgPath);
+          if ("sha256:" + crypto.createHash("sha256").update(cfgBytes).digest("hex") !== cfgDigest) {
+            throw new Error("Config digest mismatch");
+          }
+          const cfg = JSON.parse(cfgBytes.toString("utf8"));
+          if (cfg.os !== "linux" || cfg.architecture !== "amd64") {
+            throw new Error("Unexpected OCI platform: " + cfg.os + "/" + cfg.architecture);
+          }
+          const labels = (cfg.config && cfg.config.Labels) || {};
+          if (labels["org.opencontainers.image.revision"] !== process.env.SOURCE_COMMIT || labels["org.opencontainers.image.source"] !== process.env.SOURCE_URL) {
+            throw new Error("Missing provenance labels on built OCI config");
+          }
+          const diffIDs = (cfg.rootfs && cfg.rootfs.diff_ids) || [];
+          const layers = manifest.layers || [];
+          if (layers.length === 0 || layers.length !== diffIDs.length) {
+            throw new Error("OCI layer count mismatch");
+          }
+
+          fs.copyFileSync(manifestPath, path.join(blobsOut, manifestDigest.slice(7)));
+          fs.copyFileSync(cfgPath, path.join(blobsOut, cfgDigest.slice(7)));
+
+          const lockLines = ["version: 1", "images:", "  web:", "    image_id: " + cfgDigest, "    upstream: ''", "    layers:"];
+          for (let i = 0; i < layers.length; i++) {
+            const layer = layers[i];
+            if (!layer.digest || !layer.digest.startsWith("sha256:")) throw new Error("Invalid layer digest");
+            if (!String(layer.mediaType || "").endsWith("+gzip")) throw new Error("Layer not gzipped: " + layer.mediaType);
+            const hex = layer.digest.slice(7);
+            const srcBlob = path.join(blobsIn, hex);
+            if (sha256File(srcBlob) !== layer.digest) throw new Error("Compressed layer digest mismatch at " + i);
+            const actualDiff = "sha256:" + cp.execFileSync(
+              "bash",
+              ["-c", 'set -euo pipefail; gzip -dc "$1" | sha256sum | awk \'{print $1}\'', "bash", srcBlob],
+              { encoding: "utf8" }
+            ).trim();
+            if (actualDiff !== diffIDs[i]) {
+              throw new Error("Decompressed layer diff_id mismatch at " + i + ": " + actualDiff + " vs " + diffIDs[i]);
+            }
+            fs.copyFileSync(srcBlob, path.join(blobsOut, hex));
+            lockLines.push("      - digest: " + layer.digest, "        source: embed");
+          }
+          fs.writeFileSync(path.join("pack", "images", "oci-layout"), JSON.stringify({ imageLayoutVersion: "1.0.0" }));
+          fs.writeFileSync(path.join("pack", "images", "index.json"), JSON.stringify({
+            schemaVersion: 2,
+            manifests: [{
+              mediaType: "application/vnd.oci.image.manifest.v1+json",
+              digest: manifestDigest,
+              size: manifestBytes.length,
+              annotations: { "org.opencontainers.image.ref.name": "web" }
+            }]
+          }, null, 2));
+          fs.writeFileSync(path.join("pack", "images.lock"), lockLines.join("\n") + "\n");
+          process.stdout.write(cfgDigest);
+          NODE
+          )
+          tar -cf out/verify-load.tar -C pack/images .
+          docker image load -i out/verify-load.tar
+          rm -f out/verify-load.tar out/oci-build.tar
+          tar -cf out/image.pack -C pack images.lock images
           archive_sha=$(sha256sum out/image.pack | awk '{print $1}')
           context_sha=$(sha256sum out/runtime-source.tar.gz | awk '{print $1}')
           node -e '
