@@ -1,0 +1,10 @@
+{
+  "data_path": "/data",
+  "package_id": "cloud.lazycat.app.icloud-photos-downloader",
+  "parameters": {
+    "APPLE_ID": "apple_id"
+  },
+  "port": 8080,
+  "source_commit": "7c6eb78437be996e15adb8716e23d187387dc518",
+  "source_url": "https://github.com/icloud-photos-downloader/icloud_photos_downloader"
+}
