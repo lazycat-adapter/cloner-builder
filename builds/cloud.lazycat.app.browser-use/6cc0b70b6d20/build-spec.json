@@ -1,6 +1,6 @@
 {
   "data_path": "/data",
-  "overlay_sha256": "28bb830af52b80f037ed727ca889e6443a2a69728184d71696eeda9da197223c",
+  "overlay_sha256": "40e68b72657244d42117b1cbaf9c0638160ae1afc41b8e9ccf44ad564a7f4699",
   "package_id": "cloud.lazycat.app.browser-use",
   "parameters": {},
   "port": 8000,

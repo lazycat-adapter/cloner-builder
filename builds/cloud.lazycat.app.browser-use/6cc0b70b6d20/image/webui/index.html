@@ -19,6 +19,7 @@
     .card h2 { margin:0 0 10px; font-size:14px; color:#f8fafc; display:flex; justify-content:space-between; align-items:center; }
     label { display:block; font-size:12px; color:var(--muted); margin:8px 0 4px; }
     input, select, textarea { width:100%; padding:8px 10px; border-radius:6px; border:1px solid var(--line); background:#0f172a; color:var(--text); font-size:13px; }
+    .secret-input { -webkit-text-security:disc; }
     textarea { min-height:84px; resize:vertical; }
     .row { display:flex; gap:8px; align-items:center; margin-top:10px; }
     button { padding:8px 12px; border:0; border-radius:6px; cursor:pointer; font-size:13px; font-weight:600; background:var(--accent); color:#082f49; }
@@ -63,7 +64,10 @@
         <label>模型名称</label>
         <input id="model" placeholder="deepseek-chat" />
         <label>API Key（留空表示保留已保存密钥）</label>
-        <input id="apiKey" type="password" placeholder="sk-..." />
+        <div class="row" style="margin-top:0">
+          <input id="apiKey" type="text" autocomplete="off" spellcheck="false" class="secret-input" placeholder="sk-..." />
+          <button type="button" class="sec" style="white-space:nowrap" onclick="toggleApiKeyMask(this)">显示</button>
+        </div>
         <div class="row">
           <div style="flex:1">
             <label>最大步数</label>
@@ -156,6 +160,12 @@
       document.getElementById("keyHint").textContent = c.api_key_set ? `已保存 (${c.api_key_masked})` : "未配置 Key";
       currentMcpToken = c.mcp_token || "";
       document.getElementById("mcpUrlText").textContent = `MCP: ${location.origin}/mcp`;
+    }
+
+    function toggleApiKeyMask(btn) {
+      const el = document.getElementById("apiKey");
+      const masked = el.classList.toggle("secret-input");
+      btn.textContent = masked ? "显示" : "隐藏";
     }
 
     async function saveConfig() {
