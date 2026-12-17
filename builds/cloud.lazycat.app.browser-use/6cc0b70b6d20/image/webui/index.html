@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>智能浏览器 · Smart Browser</title>
+  <style>
+    :root { --bg:#0f172a; --panel:#1e293b; --line:#334155; --text:#e2e8f0; --muted:#94a3b8; --accent:#38bdf8; --ok:#22c55e; --bad:#ef4444; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--text); display:flex; flex-direction:column; min-height:100vh; }
+    header { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; padding:12px 20px; background:#0b1220; border-bottom:1px solid var(--line); }
+    .brand { display:flex; align-items:center; gap:10px; font-weight:700; font-size:17px; }
+    .pill { font-size:12px; padding:3px 10px; border-radius:999px; background:#1e293b; border:1px solid var(--line); color:var(--muted); }
+    .pill.ok { color:#86efac; border-color:#166534; }
+    main { display:grid; grid-template-columns:420px 1fr; gap:14px; padding:14px; flex:1; min-height:0; }
+    @media (max-width:1024px) { main { grid-template-columns:1fr; } .vnc-frame { min-height:460px; } }
+    .col { display:flex; flex-direction:column; gap:12px; min-height:0; }
+    .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px; }
+    .card h2 { margin:0 0 10px; font-size:14px; color:#f8fafc; display:flex; justify-content:space-between; align-items:center; }
+    label { display:block; font-size:12px; color:var(--muted); margin:8px 0 4px; }
+    input, select, textarea { width:100%; padding:8px 10px; border-radius:6px; border:1px solid var(--line); background:#0f172a; color:var(--text); font-size:13px; }
+    textarea { min-height:84px; resize:vertical; }
+    .row { display:flex; gap:8px; align-items:center; margin-top:10px; }
+    button { padding:8px 12px; border:0; border-radius:6px; cursor:pointer; font-size:13px; font-weight:600; background:var(--accent); color:#082f49; }
+    button.sec { background:#334155; color:var(--text); }
+    button.bad { background:#7f1d1d; color:#fecaca; }
+    button:disabled { opacity:.55; cursor:not-allowed; }
+    pre { margin:8px 0 0; padding:10px; border-radius:6px; background:#020617; border:1px solid var(--line); font-size:12px; max-height:220px; overflow:auto; white-space:pre-wrap; word-break:break-word; }
+    .vnc-card { display:flex; flex-direction:column; height:100%; min-height:600px; }
+    .vnc-frame { width:100%; flex:1; border:1px solid var(--line); border-radius:8px; background:#000; min-height:520px; }
+    .files { display:flex; flex-direction:column; gap:6px; font-size:12px; max-height:150px; overflow:auto; }
+    .file-item { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:6px 8px; background:#0f172a; border-radius:6px; }
+    .file-item a { color:var(--accent); text-decoration:none; }
+    footer { padding:8px 20px; font-size:12px; color:var(--muted); border-top:1px solid var(--line); display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; }
+    footer a { color:var(--accent); }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span>智能浏览器 · Smart Browser</span>
+      <span id="healthBadge" class="pill">检测中...</span>
+      <span id="busyBadge" class="pill">空闲</span>
+    </div>
+    <div class="row" style="margin:0">
+      <span class="pill" id="mcpUrlText">MCP: /mcp</span>
+      <button class="sec" onclick="copyMcpInfo()">复制 MCP 配置</button>
+    </div>
+  </header>
+
+  <main>
+    <div class="col">
+      <section class="card">
+        <h2>大模型配置 (BYOK) <span id="keyHint" class="pill"></span></h2>
+        <label>接口类型</label>
+        <select id="provider">
+          <option value="openai_compatible">OpenAI / DeepSeek / 通义 / Ollama 兼容</option>
+          <option value="anthropic">Anthropic</option>
+          <option value="google">Google Gemini</option>
+        </select>
+        <label>Base URL（OpenAI 兼容接口必填）</label>
+        <input id="baseUrl" placeholder="https://api.deepseek.com/v1" />
+        <label>模型名称</label>
+        <input id="model" placeholder="deepseek-chat" />
+        <label>API Key（留空表示保留已保存密钥）</label>
+        <input id="apiKey" type="password" placeholder="sk-..." />
+        <div class="row">
+          <div style="flex:1">
+            <label>最大步数</label>
+            <input id="maxSteps" type="number" min="1" max="200" value="25" />
+          </div>
+          <div style="flex:1">
+            <label>运行模式</label>
+            <select id="headless">
+              <option value="false">有界面 (可在右侧 noVNC 接管)</option>
+              <option value="true">无头后台模式</option>
+            </select>
+          </div>
+        </div>
+        <div class="row">
+          <button onclick="saveConfig()">保存配置</button>
+          <span id="cfgMsg" style="font-size:12px;color:#94a3b8;"></span>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>下发浏览器任务</h2>
+        <textarea id="taskPrompt" placeholder="例如：打开 Hacker News 并总结前 5 条热门标题"></textarea>
+        <div class="row">
+          <button id="runBtn" onclick="runTask()">开始执行</button>
+          <button id="cancelBtn" class="bad" onclick="cancelTask()" disabled>取消当前任务</button>
+        </div>
+        <pre id="taskOutput">等待任务下发...</pre>
+      </section>
+
+      <section class="card">
+        <h2>文件与下载管理 (/data/workspace)</h2>
+        <div class="row" style="margin-top:0">
+          <input id="uploadInput" type="file" onchange="uploadFile()" />
+          <button class="sec" onclick="refreshFiles()">刷新</button>
+        </div>
+        <div id="fileList" class="files" style="margin-top:8px;">暂无下载文件</div>
+      </section>
+    </div>
+
+    <section class="card vnc-card">
+      <h2>
+        <span>实时浏览器画面 (noVNC · 遇登录或验证码可人工直接操作)</span>
+        <span class="row" style="margin:0">
+          <input id="manualUrl" style="width:220px;padding:5px 8px;" value="https://example.com" />
+          <button class="sec" onclick="openManualBrowser()">手动打开网页</button>
+          <button class="sec" onclick="closeManualBrowser()">关闭手动窗口</button>
+          <button class="sec" onclick="reloadVnc()">重连画面</button>
+        </span>
+      </h2>
+      <iframe id="vncFrame" class="vnc-frame" src="/vnc/vnc.html?autoconnect=1&resize=scale&path=vnc/websockify"></iframe>
+    </section>
+  </main>
+
+  <footer>
+    <span>基于开源项目 <a href="https://github.com/browser-use/browser-use" target="_blank" rel="noreferrer">browser-use</a> (MIT License) 构建的懒猫微服社区移植版</span>
+    <span>登录态与数据保存在微服本地持久化目录 · 建议微服可用内存 &ge; 2GB</span>
+  </footer>
+
+  <script>
+    let currentTaskId = null;
+    let currentMcpToken = "";
+    let eventSource = null;
+
+    async function api(url, opts = {}) {
+      const res = await fetch(url, opts);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+      return data;
+    }
+
+    async function loadHealth() {
+      try {
+        const h = await api("/api/health");
+        const hb = document.getElementById("healthBadge");
+        hb.textContent = h.status === "ok" ? `就绪 v${h.browser_use_version}` : "启动中";
+        hb.className = h.status === "ok" ? "pill ok" : "pill";
+        document.getElementById("busyBadge").textContent = h.busy ? "任务执行中" : (h.manual_browser ? "手动接管中" : "空闲");
+      } catch {
+        document.getElementById("healthBadge").textContent = "离线";
+      }
+    }
+
+    async function loadConfig() {
+      const c = await api("/api/config");
+      document.getElementById("provider").value = c.provider;
+      document.getElementById("baseUrl").value = c.base_url || "";
+      document.getElementById("model").value = c.model || "";
+      document.getElementById("maxSteps").value = c.max_steps || 25;
+      document.getElementById("headless").value = String(Boolean(c.headless));
+      document.getElementById("keyHint").textContent = c.api_key_set ? `已保存 (${c.api_key_masked})` : "未配置 Key";
+      currentMcpToken = c.mcp_token || "";
+      document.getElementById("mcpUrlText").textContent = `MCP: ${location.origin}/mcp`;
+    }
+
+    async function saveConfig() {
+      const msg = document.getElementById("cfgMsg");
+      try {
+        const payload = {
+          provider: document.getElementById("provider").value,
+          base_url: document.getElementById("baseUrl").value,
+          model: document.getElementById("model").value,
+          api_key: document.getElementById("apiKey").value,
+          max_steps: Number(document.getElementById("maxSteps").value || 25),
+          headless: document.getElementById("headless").value === "true"
+        };
+        const c = await api("/api/config", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+        document.getElementById("apiKey").value = "";
+        document.getElementById("keyHint").textContent = c.api_key_set ? `已保存 (${c.api_key_masked})` : "未配置 Key";
+        msg.textContent = "已保存";
+      } catch (e) {
+        msg.textContent = e.message;
+      }
+    }
+
+    function renderTask(t) {
+      const lines = [...(t.logs || [])];
+      if (t.result) lines.push("", "=== 结果 ===", t.result);
+      if (t.error) lines.push("", "=== 错误 ===", t.error);
+      const out = document.getElementById("taskOutput");
+      out.textContent = lines.join("\n") || `状态: ${t.status}`;
+      out.scrollTop = out.scrollHeight;
+      const running = t.status === "queued" || t.status === "running";
+      document.getElementById("cancelBtn").disabled = !running;
+      document.getElementById("runBtn").disabled = running;
+    }
+
+    async function runTask() {
+      const prompt = document.getElementById("taskPrompt").value.trim();
+      if (!prompt) return;
+      if (eventSource) { eventSource.close(); eventSource = null; }
+      try {
+        const t = await api("/api/tasks", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt }) });
+        currentTaskId = t.id;
+        renderTask(t);
+        eventSource = new EventSource(`/api/tasks/${t.id}/events`);
+        const onMsg = (ev) => {
+          const data = JSON.parse(ev.data);
+          if (ev.type === "snapshot" || ev.type === "status" || ev.type === "done") {
+            renderTask(data);
+            if (ev.type === "done") {
+              eventSource.close();
+              eventSource = null;
+              refreshFiles();
+            }
+          } else if (ev.type === "log") {
+            const out = document.getElementById("taskOutput");
+            out.textContent += (out.textContent ? "\n" : "") + data.line;
+            out.scrollTop = out.scrollHeight;
+          }
+        };
+        for (const name of ["snapshot", "status", "log", "done"]) eventSource.addEventListener(name, onMsg);
+      } catch (e) {
+        document.getElementById("taskOutput").textContent = "下发失败: " + e.message;
+      }
+    }
+
+    async function cancelTask() {
+      if (!currentTaskId) return;
+      await api(`/api/tasks/${currentTaskId}/cancel`, { method: "POST" });
+    }
+
+    async function openManualBrowser() {
+      try {
+        await api("/api/browser/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: document.getElementById("manualUrl").value }) });
+        loadHealth();
+      } catch (e) {
+        alert(e.message);
+      }
+    }
+
+    async function closeManualBrowser() {
+      await api("/api/browser/close", { method: "POST" });
+      loadHealth();
+    }
+
+    function reloadVnc() {
+      const f = document.getElementById("vncFrame");
+      f.src = `/vnc/vnc.html?autoconnect=1&resize=scale&path=vnc/websockify&t=${Date.now()}`;
+    }
+
+    async function refreshFiles() {
+      const box = document.getElementById("fileList");
+      const data = await api("/api/downloads");
+      if (!data.downloads.length && !data.uploads.length) {
+        box.textContent = "暂无下载或上传文件";
+        return;
+      }
+      box.innerHTML = "";
+      for (const item of data.downloads) {
+        const div = document.createElement("div");
+        div.className = "file-item";
+        div.innerHTML = `<a href="/api/downloads/${encodeURIComponent(item.name)}" download="${item.name}">${item.name} (${item.size} B)</a>`;
+        box.appendChild(div);
+      }
+      for (const item of data.uploads) {
+        const div = document.createElement("div");
+        div.className = "file-item";
+        div.textContent = `[已上传] ${item.name} (${item.size} B)`;
+        box.appendChild(div);
+      }
+    }
+
+    async function uploadFile() {
+      const inp = document.getElementById("uploadInput");
+      if (!inp.files || !inp.files[0]) return;
+      const fd = new FormData();
+      fd.append("file", inp.files[0]);
+      await api("/api/uploads", { method: "POST", body: fd });
+      inp.value = "";
+      refreshFiles();
+    }
+
+    function copyMcpInfo() {
+      const info = JSON.stringify({ url: `${location.origin}/mcp`, headers: { Authorization: `Bearer ${currentMcpToken}` } }, null, 2);
+      navigator.clipboard?.writeText(info);
+      alert("已复制 MCP 接入配置：\n" + info);
+    }
+
+    loadConfig();
+    loadHealth();
+    refreshFiles();
+    setInterval(loadHealth, 5000);
+  </script>
+</body>
+</html>

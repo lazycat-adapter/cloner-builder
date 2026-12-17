@@ -63,12 +63,22 @@ jobs:
         run: |
           set -eu
           dockerfile="upstream/Dockerfile"
+          if [ -d "${BUILD_DIR}/image" ]; then
+            rm -rf upstream/.cloner-image
+            mkdir -p upstream/.cloner-image
+            cp -R "${BUILD_DIR}/image/." upstream/.cloner-image/
+          fi
           if [ -f "${BUILD_DIR}/Dockerfile" ]; then
-            cp "${BUILD_DIR}/Dockerfile" upstream/.cloner.Dockerfile
-            dockerfile="upstream/.cloner.Dockerfile"
+            mkdir -p upstream/.cloner-image
+            cp "${BUILD_DIR}/Dockerfile" upstream/.cloner-image/Dockerfile
+            dockerfile="upstream/.cloner-image/Dockerfile"
           fi
           mkdir -p out oci pack/images/blobs/sha256 runtime-src
           cp "$dockerfile" runtime-src/Dockerfile
+          if [ -d "${BUILD_DIR}/image" ]; then
+            mkdir -p runtime-src/image
+            cp -R "${BUILD_DIR}/image/." runtime-src/image/
+          fi
           cat > runtime-src/build.sh <<'SH'
           #!/bin/sh
           set -eu
@@ -76,7 +86,7 @@ jobs:
           docker buildx build --platform linux/amd64 --load -t "$1" -f "$dir/Dockerfile" "$dir"
           SH
           chmod +x runtime-src/build.sh
-          tar -czf out/runtime-source.tar.gz -C runtime-src Dockerfile build.sh
+          tar -czf out/runtime-source.tar.gz -C runtime-src .
           docker buildx build --platform linux/amd64 --provenance=false --sbom=false \
             --label "org.opencontainers.image.revision=${SOURCE_COMMIT}" \
             --label "org.opencontainers.image.source=${SOURCE_URL}" \
@@ -186,6 +196,7 @@ jobs:
               image_id: process.argv[1],
               archive_sha256: process.argv[2],
               context_sha256: process.argv[3],
+              overlay_sha256: spec.overlay_sha256 || "",
               port: spec.port || 8080,
               data_path: spec.data_path || "",
               parameters: spec.parameters || {},
