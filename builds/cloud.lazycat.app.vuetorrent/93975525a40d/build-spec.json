@@ -1,0 +1,9 @@
+{
+  "data_path": "/config",
+  "overlay_sha256": "0b1c28b280e5ca61bf00def71a70cd3bf77bec02bbfcc4031dcb20cf91e74b3a",
+  "package_id": "cloud.lazycat.app.vuetorrent",
+  "parameters": {},
+  "port": 8080,
+  "source_commit": "93975525a40dfb2ff389f4cf9a86bd5ae8a20677",
+  "source_url": "https://github.com/VueTorrent/VueTorrent"
+}
