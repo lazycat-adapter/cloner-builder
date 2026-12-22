@@ -1,0 +1,9 @@
+{
+  "data_path": "/app/data",
+  "overlay_sha256": "",
+  "package_id": "peter.lazycat.app.toonflow",
+  "parameters": {},
+  "port": 3000,
+  "source_commit": "51faf98863adbcdfce8058bd8cf01cc772f4f53f",
+  "source_url": "https://github.com/HBAI-Ltd/Toonflow-app"
+}
