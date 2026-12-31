@@ -1,0 +1,9 @@
+{
+  "data_path": "",
+  "overlay_sha256": "",
+  "package_id": "peter.lazycat.app.sparky-fitness",
+  "parameters": {},
+  "port": 80,
+  "source_commit": "cb7c3f260b0c2f32f4e0832e7e073a4c358fe625",
+  "source_url": "https://github.com/CodeWithCJ/SparkyFitness"
+}
